@@ -41,6 +41,7 @@ from InstallRelease.utils import (
     PackageVersion,
     is_none,
     logger,
+    normalize_sha256,
     pprint,
     requests_session,
     sh,
@@ -79,8 +80,14 @@ def get(
     docker_opts: str | None = None,
     force: bool = False,
     output: str = "",
+    sha256: str = "",
 ) -> None:
     """Resolve URL to provider and install the tool."""
+    sha256 = normalize_sha256(sha256)
+    if sha256 and url.startswith(("mise@", "mise:", "docker@", "docker:")):
+        raise ValueError(
+            "--sha256 supports Git release assets only; mise and Docker are unsupported"
+        )
     state_info()
     if output and pkg:
         raise ValueError(
@@ -122,6 +129,7 @@ def get(
         docker_opts=docker_opts,
         force=force,
         output=output,
+        sha256=sha256,
     )
 
 
@@ -349,6 +357,7 @@ def upgrade(
                 hold=bool(state[k].hold_update),
                 prompt=False,
                 all_assets=state[k].download_file is None,
+                sha256=state[k].sha256 or "",
             )
             continue
         get(
@@ -459,7 +468,9 @@ def list_install(
                 or ("System package manager" if r["type"] != "download" else "Unknown")
             )
             + (" (inferred)" if r["path_inferred"] else ""),
-            "Url": f"{dim}[link={r['url']}]{escape(r['url'])}[/link]" if r["url"] else "",
+            "Url": f"{dim}[link={r['url']}]{escape(r['url'])}[/link]"
+            if r["url"]
+            else "",
             "Description": f"[dim yellow]{r['description']}",
         }
         for r in rows
@@ -502,6 +513,8 @@ def get_info(name: str) -> None:
         i = irKey.parse(key)
         if i.name == name:
             release = state[key]
+            if release.sha256:
+                console.print("SHA-256:", release.sha256, markup=False, soft_wrap=True)
             show_table(
                 [
                     {
@@ -647,6 +660,13 @@ def pull_state(url: str = "", override: bool = False) -> None:
                 hold=bool(temp[key].hold_update),
                 prompt=False,
                 all_assets=temp[key].download_file is None,
+                sha256=temp[key].sha256 or "",
             )
             continue
-        get(i.url, version=temp[key].tag_name, prompt=False, name=i.name)
+        get(
+            i.url,
+            version=temp[key].tag_name,
+            prompt=False,
+            name=i.name,
+            sha256=temp[key].sha256 or "",
+        )

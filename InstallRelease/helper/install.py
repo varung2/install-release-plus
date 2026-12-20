@@ -45,12 +45,12 @@ def is_archive_asset(name: str) -> bool:
 # ── Download + extract ───────────────────────────────────────────────────────
 
 
-def extract_url(url: str, at: str, *, filename: str = "") -> bool:
+def extract_url(url: str, at: str, *, filename: str = "", sha256: str = "") -> bool:
     """Download *url* into *at* and extract if it is an archive.
 
     Returns ``True`` on success; propagates exceptions from ``extract()``.
     """
-    path = download(url, at)
+    path = download(url, at, sha256=sha256) if sha256 else download(url, at)
     if filename:
         named_path = os.path.join(at, filename)
         os.replace(path, named_path)

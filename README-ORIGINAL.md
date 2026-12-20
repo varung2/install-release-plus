@@ -546,6 +546,32 @@ Install selected tool? [Y/n]: y
 
 ### Download and track release assets
 
+To install a reviewed release asset with an explicit integrity pin:
+
+```sh
+irp get https://github.com/owner/project --tag v1.2.3 --file project-linux.tar.gz --sha256 <64-character-SHA256>
+```
+
+IRP checks the complete downloaded bytes before extraction, executable copying,
+or native-package hooks. A mismatch deletes the rejected staged file and leaves
+the existing installation and tracking record unchanged. Retried and resumed
+downloads are checked against the digest of the complete file.
+
+SHA-256 pins accept uppercase or lowercase hexadecimal characters. Obtain the
+digest from your review or another trusted source; a matching checksum does not
+establish that software is benign. The pin covers the selected release asset,
+including generated source archives, and does not cover dependencies fetched by
+a native package manager. mise and Docker reject `--sha256`.
+
+The pin is saved in state, shown by `irp info`, reused on reinstalls and state
+imports, and places the item on hold. To approve a different artifact, repeat
+`get` with its reviewed tag, exact filename, and new digest. Omitting the flag
+does not clear an existing pin. Unholding an item does not remove its checksum;
+an upgrade to different bytes will still fail verification. With a checksum pin,
+an explicit `--file` must match an available asset instead of falling back to
+another filename. A repeated pinned binary install verifies the download again
+rather than skipping it as an identical release, with the usual overwrite prompt.
+
 When `irp get` selects an archive (such as `.tar.gz`, `.zip`, or `.tar.xz`),
 choose how to use it before downloading:
 

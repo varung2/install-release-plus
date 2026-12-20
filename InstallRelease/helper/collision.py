@@ -38,6 +38,7 @@ def _details(key: str, release: Release, path: str) -> dict[str, str]:
         "Asset updated": ", ".join(a.updated_at or "Unknown" for a in assets) or "—",
         "Prerelease": str(bool(release.prerelease)),
         "Updates held": str(bool(release.hold_update)),
+        "SHA-256": release.sha256 or "Not pinned",
         "Docker options": release.docker_opts or "—",
     }
 

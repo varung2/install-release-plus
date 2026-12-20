@@ -19,7 +19,7 @@ from InstallRelease.helper.state import load_state, save_state
 from InstallRelease.providers.base import Provider
 from InstallRelease.providers.git.base import RepoInfo
 from InstallRelease.providers.git.schemas import Release, ReleaseAssets
-from InstallRelease.utils import download, logger, show_table
+from InstallRelease.utils import download, logger, normalize_sha256, show_table
 
 
 def download_release(
@@ -30,6 +30,7 @@ def download_release(
     hold: bool = False,
     prompt: bool = False,
     all_assets: bool = False,
+    sha256: str = "",
 ) -> Release | None:
     """Refresh or restore tracked downloads from provider release metadata.
 
@@ -75,6 +76,7 @@ def download_release(
         hold=hold,
         prompt=prompt,
         asset_file=asset_file or None,
+        sha256=sha256,
     )
 
 
@@ -86,6 +88,7 @@ def store_release_assets(
     hold: bool = False,
     prompt: bool = True,
     asset_file: str | None = None,
+    sha256: str = "",
 ) -> Release | None:
     """Confirm, stage, and track already resolved assets without fetching again.
 
@@ -95,6 +98,9 @@ def store_release_assets(
     name = f"{repo.repo_name.lower()}-download"
     key = f"{repo.repo_url}#{name}"
     cached = load_state(key)
+    sha256 = normalize_sha256(sha256 or (cached.sha256 if cached else "") or "")
+    if sha256 and len(assets) != 1:
+        raise ValueError("A SHA-256 pin requires exactly one release asset")
     if cached and cached.install_method != "download":
         raise ValueError(
             f"The management name {name} is already used by an installation"
@@ -133,6 +139,7 @@ def store_release_assets(
                     "Version": release.tag_name,
                     "Selected file": asset.name,
                     "Size (MB)": "Unknown" if asset.source_archive else asset.size_mb(),
+                    "SHA-256": sha256 or "Not pinned",
                 }
                 for asset in assets
             ],
@@ -150,7 +157,11 @@ def store_release_assets(
         ready.mkdir()
         for asset in assets:
             with TemporaryDirectory(dir=temp) as staging_dir:
-                downloaded = download(asset.browser_download_url, staging_dir)
+                downloaded = (
+                    download(asset.browser_download_url, staging_dir, sha256=sha256)
+                    if sha256
+                    else download(asset.browser_download_url, staging_dir)
+                )
                 shutil.move(downloaded, ready / asset.name)
         backup = Path(temp) / "backup"
         backup.mkdir()
@@ -170,7 +181,8 @@ def store_release_assets(
             release.download_files = list(
                 dict.fromkeys([*previous_files, *map(str, targets)])
             )
-            release.hold_update = hold
+            release.sha256 = sha256 or None
+            release.hold_update = hold or bool(sha256)
             if repo.info:
                 release.description = repo.info.description
             save_state(key, release)

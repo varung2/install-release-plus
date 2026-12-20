@@ -42,6 +42,7 @@ from InstallRelease.utils import (
     is_none,
     logger,
     mkdir,
+    normalize_sha256,
     pprint,
     show_table,
     to_words,
@@ -232,6 +233,7 @@ class GitInteractProvider(InteractProvider):
     ) -> None:
         self.repo = repo
         self.destination = dest
+        self.sha256 = ""
         self.package_mode = package_mode
         self.package_type: str | None = package_type or os_package_type
         self._releases: list[Release] = []
@@ -392,7 +394,10 @@ class GitInteractProvider(InteractProvider):
                     f"Selected asset '{candidate.name}' is {effective_pkg}; "
                     f"overriding requested {self.package_type} package type"
                 )
-            download(candidate.browser_download_url, temp_dir)
+            if self.sha256:
+                download(candidate.browser_download_url, temp_dir, sha256=self.sha256)
+            else:
+                download(candidate.browser_download_url, temp_dir)
             pkg_installer = PackageInstaller(package_type=effective_pkg, name=toolname)
             installed = pkg_installer.install(source=temp_dir)
             if not installed:
@@ -410,6 +415,7 @@ class GitInteractProvider(InteractProvider):
                 candidate.browser_download_url,
                 temp_dir,
                 filename=candidate.name if candidate.source_archive else "",
+                sha256=self.sha256,
             )
             release.assets = [candidate]
             mkdir(self.destination)
@@ -435,6 +441,7 @@ class GitInteractProvider(InteractProvider):
         **kwargs: Any,
     ) -> None:
         output = kwargs.get("output", "")
+        self.sha256 = normalize_sha256(kwargs.get("sha256", ""))
         self.destination = output_directory(output, dest)
         if output and self.package_mode:
             raise ValueError(
@@ -460,6 +467,16 @@ class GitInteractProvider(InteractProvider):
         toolname = self.repo.repo_name.lower() if is_none(name) else name.lower()
         state_key = f"{self.repo.repo_url}#{toolname}"
         cached = load_state(state_key)
+        self.sha256 = normalize_sha256(
+            self.sha256 or (cached.sha256 if cached else "") or ""
+        )
+        hold = hold or bool(self.sha256)
+        if (
+            self.sha256
+            and asset_file
+            and not any(asset.name == asset_file for asset in releases[0].assets)
+        ):
+            raise ValueError(f"Pinned release asset not found: {asset_file}")
         cached_words = cached.custom_release_words if cached else None
         extra_words = custom_words or cached_words
         disable_adjustments = extra_words is not None
@@ -514,6 +531,7 @@ class GitInteractProvider(InteractProvider):
                         output=self.destination,
                         hold=hold,
                         asset_file=asset.name,
+                        sha256=self.sha256,
                     )
                     return
                 show_table(
@@ -547,9 +565,13 @@ class GitInteractProvider(InteractProvider):
                 install_method="binary",
                 install_path=os.path.abspath(os.path.join(self.destination, toolname)),
                 hold_update=hold,
+                sha256=self.sha256 or None,
             )
             if not confirm_binary_install(
-                state_key, proposed, prompt=prompt, force=bool(kwargs.get("force"))
+                state_key,
+                proposed,
+                prompt=prompt,
+                force=bool(kwargs.get("force") or self.sha256),
             ):
                 return
 
@@ -567,6 +589,7 @@ class GitInteractProvider(InteractProvider):
         if release is None:
             return
         release.hold_update = hold
+        release.sha256 = self.sha256 or None
         resolved_words = custom_words or cached_words
         if resolved_words:
             release.custom_release_words = resolved_words

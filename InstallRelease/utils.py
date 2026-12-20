@@ -5,6 +5,7 @@ Re-usable utilities independent of the application logic.
 import bz2
 import dataclasses
 import gzip
+import hashlib
 import json
 import logging
 import os
@@ -181,8 +182,17 @@ def mkdir(path: str):
     Path(path).expanduser().mkdir(parents=True, exist_ok=True)
 
 
-def download(url: str, at: str) -> str:
+def normalize_sha256(value: str) -> str:
+    if not value:
+        return ""
+    if not re.fullmatch(r"[0-9a-fA-F]{64}", value):
+        raise ValueError("--sha256 must contain exactly 64 hexadecimal characters")
+    return value.lower()
+
+
+def download(url: str, at: str, *, sha256: str = "") -> str:
     """Download a file with retry/resume support via HTTP Range headers."""
+    sha256 = normalize_sha256(sha256)
     file_name = url.split("/")[-1]
     output_path = os.path.join(at, file_name)
     os.makedirs(at, exist_ok=True)
@@ -236,7 +246,8 @@ def download(url: str, at: str) -> str:
                 # ponytail: bounded retry + Range resume. Ceiling: assumes the
                 # server honours Range (we restart on a 200) and serves raw bytes
                 # (no transfer Content-Encoding, true for GitHub/GitLab release
-                # assets) so offsets match what we wrote. Upgrade: verify a checksum.
+                # assets) so offsets match what we wrote. Supply --sha256 to
+                # verify the final bytes after any resume or restart.
                 if attempt == DOWNLOAD_MAX_RETRIES:
                     raise
                 fw.flush()
@@ -246,6 +257,18 @@ def download(url: str, at: str) -> str:
                 )
                 time.sleep(2 ** (attempt - 1))
 
+    if sha256:
+        digest = hashlib.sha256()
+        with open(output_path, "rb") as downloaded:
+            for chunk in iter(lambda: downloaded.read(DOWNLOAD_CHUNK_SIZE), b""):
+                digest.update(chunk)
+        actual = digest.hexdigest()
+        if actual != sha256:
+            os.unlink(output_path)
+            raise ValueError(
+                f"SHA-256 mismatch for {file_name}: expected {sha256}, got {actual}"
+            )
+        logger.info(f"SHA-256 verified: {file_name} ({actual})")
     logger.info(f"Downloaded: '{file_name}' at {at}")
     return output_path
 

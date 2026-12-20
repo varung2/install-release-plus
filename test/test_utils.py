@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import hashlib
 import io
 
+import pytest
+import requests
 from rich.console import Console
 
 from InstallRelease import utils
@@ -62,3 +65,75 @@ def test_download_streams_to_disk_and_uses_timeout(tmp_path, monkeypatch):
     assert captured["kwargs"]["timeout"] == utils.REQUEST_TIMEOUT
     assert fake_response.iterated_chunk_size == utils.DOWNLOAD_CHUNK_SIZE
     assert fake_response.closed is True
+
+
+@pytest.mark.parametrize("matches", [True, False])
+def test_download_checks_sha256_and_removes_mismatched_bytes(
+    tmp_path, monkeypatch, matches
+):
+    monkeypatch.setattr(utils.requests_session, "get", lambda *a, **kw: _FakeResponse())
+    expected = hashlib.sha256(b"abcdef").hexdigest().upper() if matches else "0" * 64
+    target = tmp_path / "asset.tar.gz"
+    if matches:
+        assert utils.download(
+            "https://example.com/asset.tar.gz", str(tmp_path), sha256=expected
+        ) == str(target)
+        assert target.read_bytes() == b"abcdef"
+    else:
+        with pytest.raises(ValueError, match="SHA-256 mismatch"):
+            utils.download(
+                "https://example.com/asset.tar.gz", str(tmp_path), sha256=expected
+            )
+        assert not target.exists()
+
+
+@pytest.mark.parametrize(
+    "invalid", ["a" * 63, "a" * 65, "g" * 64, "sha256:" + "a" * 64]
+)
+def test_bad_sha256_never_starts_download(tmp_path, monkeypatch, invalid):
+    def forbidden(*args, **kwargs):
+        pytest.fail("Invalid checksum must be rejected before making a request")
+
+    monkeypatch.setattr(utils.requests_session, "get", forbidden)
+    output = tmp_path / "absent"
+    with pytest.raises(ValueError, match="64 hexadecimal"):
+        utils.download("https://example.com/asset", str(output), sha256=invalid)
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("supports_range", [False, True])
+def test_sha256_covers_the_complete_file_after_resume_or_restart(
+    tmp_path, monkeypatch, supports_range
+):
+    calls = []
+
+    class Interrupted(_FakeResponse):
+        def iter_content(self, chunk_size):
+            yield b"abc"
+            raise requests.exceptions.ChunkedEncodingError("interrupted fixture")
+
+    class Completed(_FakeResponse):
+        status_code = 206 if supports_range else 200
+
+        def __init__(self):
+            super().__init__()
+            self.status_code = 206 if supports_range else 200
+
+        def iter_content(self, chunk_size):
+            yield b"def" if supports_range else b"abcdef"
+
+    def transfer(url, **kwargs):
+        calls.append(kwargs["headers"])
+        return Interrupted() if len(calls) == 1 else Completed()
+
+    monkeypatch.setattr(utils.requests_session, "get", transfer)
+    monkeypatch.setattr(utils.time, "sleep", lambda seconds: None)
+    output = utils.download(
+        "https://example.com/asset",
+        str(tmp_path),
+        sha256=hashlib.sha256(b"abcdef").hexdigest(),
+    )
+    from pathlib import Path
+
+    assert Path(output).read_bytes() == b"abcdef"
+    assert calls == [{}, {"Range": "bytes=3-"}]

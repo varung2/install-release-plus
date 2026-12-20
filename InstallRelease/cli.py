@@ -81,6 +81,11 @@ def get(
     asset_file: str = typer.Option(
         "", "-f", "--file", help="Select a specific release asset filename."
     ),
+    sha256: str | None = typer.Option(
+        None,
+        "--sha256",
+        help="Verify the selected Git release asset's SHA-256 before installation; hold updates.",
+    ),
     output: str = typer.Option(
         "",
         "-o",
@@ -118,6 +123,8 @@ def get(
             break
 
     try:
+        if sha256 == "":
+            raise ValueError("--sha256 must contain exactly 64 hexadecimal characters")
         _get(
             url,
             version=tag_name,
@@ -125,9 +132,10 @@ def get(
             prompt=not approve,
             name=name,
             pkg=pkg,
-            hold=bool(tag_name),
+            hold=bool(tag_name or sha256),
             docker_opts=docker_opts,
             output=output,
+            sha256=sha256 or "",
         )
     except (ValueError, OSError) as exc:
         logger.error(str(exc))
