@@ -32,7 +32,9 @@ def test_standalone_identity_version_and_fork_url(tmp_path):
         if url.startswith("Repository, ")
     )
     assert "Usage: irp" in run("--help")
-    assert "--output" in run("get", "--help")
+    get_help = run("get", "--help")
+    assert "--output" in get_help
+    assert "--sha256" in get_help
     assert run("me", "--version").strip() == metadata.version
     assert repo in run("me")
     result = subprocess.run(

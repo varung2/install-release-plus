@@ -99,6 +99,7 @@ remove the marked **IRP shell updates** sections from those startup files.
 | `irp get <repo-url> --tag <tag> --file <filename>` | Choose a release and asset explicitly; both options are optional. |
 | `irp get <repo-url> --name <name>` | Choose a custom installation name. |
 | `irp get <repo-url> --output <directory>` | Use a destination for this invocation only (`-o`); the configured default is unchanged. |
+| `irp get <repo-url> --tag <tag> --file <asset> --sha256 <digest>` | Verify a reviewed Git release asset before installation and hold updates. |
 | `irp get <repo-url> --pkg` | Install a supported OS package. |
 | `irp ls` | List tracked items, install paths, and available updates; add `--json` for JSON. |
 | `irp info <name>` | Show a tracked item's details. |
@@ -123,6 +124,17 @@ Kept archives remain intact and are tracked as `<repo>-download` by default.
 Use the same `ls`, `info`, `upgrade`, and `rm` commands to manage them. Upgrades
 look for the same asset filename in the newer release. `get -y` skips prompts
 and uses the executable installation flow; choose archive tracking interactively.
+
+Use `--sha256` with the 64-character hexadecimal digest from your review or a
+trusted publisher. IRP verifies the complete downloaded file before extraction,
+package hooks, or replacing a tracked download. A mismatch fails without replacing
+the existing installation or its tracking record. The saved pin applies to later
+reinstalls, and `irp info <name>` shows it. Pinned items are automatically held;
+review the next release and supply its new digest explicitly to update them.
+This verifies artifact identity, not whether the artifact is safe to execute.
+The option supports Git-hosted assets, including native packages and generated
+source archives; mise and Docker reject it. Native-package dependencies and hooks
+still need separate review.
 
 To keep an archive in a different directory:
 

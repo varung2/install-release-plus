@@ -59,6 +59,7 @@ class Release:
     download_files: list[str] = field(default_factory=list)
     # None means all uploaded assets; a string selects an exact filename.
     download_file: str | None = None
+    sha256: str | None = None
 
     def __post_init__(self):
         if self.package_type and self.package_type.lower() == "appimage":

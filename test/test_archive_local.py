@@ -1,5 +1,6 @@
 """Exercise real HTTP transfers and archive installation without external services."""
 
+import hashlib
 import io
 import json
 import shutil
@@ -136,6 +137,127 @@ def test_real_http_archive_can_be_kept_byte_for_byte(local_release):
     assert not (destination / "tool").exists()
     assert cache.state[f"{REPOSITORY}#tool-download"].install_method == "download"
     assert payload["requests"].count("/tool.tar.gz") == 1
+
+
+@pytest.mark.parametrize("method", ["binary", "download"])
+def test_sha256_is_verified_saved_and_held(local_release, method):
+    payload, destination, _, binary = local_release
+    expected = hashlib.sha256(payload["archive"]).hexdigest()
+    args = ["get", REPOSITORY, "--file", "tool.tar.gz", "--sha256", expected.upper()]
+    result = CliRunner().invoke(
+        cli.app, args, input="y\n" + ("1" if method == "binary" else "2") + "\ny\n"
+    )
+    assert result.exit_code == 0, result.output
+    name = "tool" if method == "binary" else "tool-download"
+    saved = cache.state[f"{REPOSITORY}#{name}"]
+    assert saved.sha256 == expected
+    assert saved.hold_update is True
+    persisted = json.loads(Path(cache.state_file).read_text())
+    assert persisted[f"{REPOSITORY}#{name}"]["sha256"] == expected
+    target = destination / ("tool" if method == "binary" else "tool.tar.gz")
+    assert target.read_bytes() == (binary if method == "binary" else payload["archive"])
+    info = CliRunner().invoke(cli.app, ["info", name])
+    assert info.exit_code == 0, info.output
+    assert expected in info.output
+
+
+@pytest.mark.parametrize("method", ["binary", "download"])
+def test_sha256_mismatch_preserves_existing_install_and_pin(local_release, method):
+    payload, destination, _, _ = local_release
+    expected = hashlib.sha256(payload["archive"]).hexdigest()
+    args = ["get", REPOSITORY, "--file", "tool.tar.gz"]
+    runner = CliRunner()
+    answer = "y\n" + ("1" if method == "binary" else "2") + "\ny\n"
+    first = runner.invoke(cli.app, [*args, "--sha256", expected], input=answer)
+    assert first.exit_code == 0, first.output
+    target = destination / ("tool" if method == "binary" else "tool.tar.gz")
+    previous_bytes = target.read_bytes()
+    previous_state = Path(cache.state_file).read_bytes()
+    payload["archive"] += b"changed release bytes"
+    # Omitting the flag must retain and enforce the recorded pin.
+    result = runner.invoke(
+        cli.app, args + (["-y"] if method == "binary" else []), input=answer
+    )
+    assert result.exit_code == 1, result.output
+    assert target.read_bytes() == previous_bytes
+    assert Path(cache.state_file).read_bytes() == previous_state
+
+
+def test_mismatched_sha256_stops_before_extraction(local_release, monkeypatch):
+    from InstallRelease.helper import install
+
+    payload, destination, _, _ = local_release
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("Mismatched bytes must never be extracted")
+
+    monkeypatch.setattr(install, "extract", forbidden)
+    result = CliRunner().invoke(
+        cli.app, ["get", REPOSITORY, "--sha256", "0" * 64, "-y"]
+    )
+    assert result.exit_code == 1, result.output
+    assert "/tool.tar.gz" in payload["requests"]
+    assert not destination.exists()
+    assert not cache.state
+
+
+@pytest.mark.parametrize("matches", [False, True])
+def test_native_package_sha256_checked_before_installer(
+    local_release, monkeypatch, matches
+):
+    payload, _, _, _ = local_release
+    payload["asset_name"] = "tool.deb"
+    monkeypatch.setattr(git_main, "os_package_type", "deb")
+    called = []
+
+    class Installer:
+        name = "tool"
+
+        def __init__(self, **kwargs):
+            called.append("created")
+
+        def install(self, source):
+            assert (Path(source) / "tool.tar.gz").read_bytes() == payload["archive"]
+            return True
+
+    monkeypatch.setattr(git_main, "PackageInstaller", Installer)
+    expected = hashlib.sha256(payload["archive"]).hexdigest() if matches else "0" * 64
+    result = CliRunner().invoke(
+        cli.app,
+        ["get", REPOSITORY, "--pkg", "--file", "tool.deb", "--sha256", expected, "-y"],
+    )
+    assert result.exit_code == (0 if matches else 1), result.output
+    assert called == (["created"] if matches else [])
+    assert bool(cache.state) == matches
+
+
+@pytest.mark.parametrize("invalid", ["", "a" * 63, "z" * 64])
+def test_invalid_sha256_fails_before_network(local_release, invalid):
+    payload, destination, _, _ = local_release
+    result = CliRunner().invoke(cli.app, ["get", REPOSITORY, "--sha256", invalid, "-y"])
+    assert result.exit_code == 1, result.output
+    assert not payload["requests"]
+    assert not destination.exists()
+
+
+@pytest.mark.parametrize("provider", ["mise@tool", "docker@owner/tool:v1"])
+def test_unsupported_provider_cannot_ignore_sha256(local_release, provider):
+    payload, _, _, _ = local_release
+    result = CliRunner().invoke(cli.app, ["get", provider, "--sha256", "a" * 64, "-y"])
+    assert result.exit_code == 1, result.output
+    assert not payload["requests"]
+    assert not cache.state
+
+
+def test_pinned_file_selection_does_not_fall_back(local_release):
+    payload, destination, _, _ = local_release
+    result = CliRunner().invoke(
+        cli.app,
+        ["get", REPOSITORY, "--file", "missing.tar.gz", "--sha256", "a" * 64, "-y"],
+    )
+    assert result.exit_code == 1, result.output
+    assert "/tool.tar.gz" not in payload["requests"]
+    assert not destination.exists()
 
 
 @pytest.mark.parametrize(
